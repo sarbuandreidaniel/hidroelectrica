@@ -108,8 +108,7 @@ class HidroelectricaAPI:
     ) -> Any:
         """Submit meter readings for all registers to the iHidro portal.
 
-        Returns the decoded response; ``None`` means the portal did not
-        process the request (the server-side session has expired).
+        Returns the decoded response, which is ``None`` for an accepted reading.
 
         ``meter_entities`` is the same structure as ``UsageSelfMeterReadEntity``
         used by the page JS, with ``newmeterread`` set to the user's value.

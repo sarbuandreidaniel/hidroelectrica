@@ -57,7 +57,8 @@ async def test_submit_after_session_expiry_logs_in_again(hass, portal, entry):
 @pytest.mark.parametrize(
     "response",
     [
-        None,
+        "Token CSRF nevalid",
+        {"Message": "Token CSRF nevalid"},
         {"dtException": [{"MessageInformation": "boom"}]},
         {"dtResponse": [{"Status": "0", "Message": "no"}]},
     ],
@@ -70,6 +71,26 @@ async def test_failed_submission_raises_and_keeps_value(hass, portal, entry, res
         await _press(hass, UAN1)
     assert len(portal.submissions) == 1
     assert entry.runtime_data.pending_meter_index[UAN1] == {"1.8.0": 150}
+
+
+async def test_empty_response_is_an_accepted_submission(hass, portal, entry):
+    await _setup(hass, entry)
+    await _stage(hass, UAN1, 150)
+    portal.submit_response = None
+    await _press(hass, UAN1)
+    assert len(portal.submissions) == 1
+    assert entry.runtime_data.pending_meter_index[UAN1] == {}
+
+
+async def test_rejected_csrf_token_logs_in_on_next_attempt(hass, portal, entry):
+    await _setup(hass, entry)
+    portal.submit_response = "Token CSRF nevalid"
+    with pytest.raises(HomeAssistantError):
+        await _press(hass, UAN1)
+    assert portal.logins == 1
+    portal.submit_response = None
+    await _press(hass, UAN1)
+    assert portal.logins == 2
 
 
 async def test_submission_during_poll_uses_right_contract(hass, portal, entry):

@@ -100,9 +100,9 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         self, uan: str, address_id: str, meter_entities: list[dict]
     ) -> None:
         await self._ensure_authenticated()
-        # The portal session usually expires between polls, and an expired
-        # session answers a submission with HTTP 200 and no data.  Check it
-        # beforehand rather than risk submitting twice.
+        # The portal session usually expires between polls.  Check it beforehand:
+        # an accepted reading is also answered with no data, so an expired
+        # session could not be told apart afterwards.
         if not await self._activate_contract(address_id):
             _LOGGER.debug("Session expired before submission — re-authenticating")
             await self.async_close()
@@ -119,6 +119,8 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         )
         _LOGGER.debug("[%s] Meter reading submission result: %s", uan, result)
         if (error := _submission_error(result)) is not None:
+            if "csrf" in error.lower():
+                self._auth.csrf_token = ""  # log in again on the next attempt
             raise HomeAssistantError(f"Meter reading submission failed: {error}")
 
     async def _activate_contract(self, address_id: str) -> bool:
@@ -527,11 +529,12 @@ def parse_number(value: object) -> float | None:
 def _submission_error(result: object) -> str | None:
     """Return why a submission response is a failure, or None if it is not.
 
-    Recognises an empty answer (expired session) and the portal's error
-    envelopes, which are the ones seen in the login flow.
+    Recognises a rejected CSRF token ("Token CSRF nevalid") and the portal's
+    error envelopes, which are the ones seen in the login flow.  ``None`` is the
+    normal answer to an accepted reading.
     """
-    if result is None:
-        return "the portal returned an empty response"
+    if "csrf" in str(result).lower():
+        return "invalid CSRF token"
     if isinstance(result, dict):
         for key, field in (("dtException", "MessageInformation"), ("dtResponse", "Message")):
             rows = result.get(key)
