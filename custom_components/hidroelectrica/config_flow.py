@@ -10,8 +10,8 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 
-from .auth import HidroelectricaAuth
-from .const import CONF_PASSWORD, CONF_USERNAME, DOMAIN
+from .auth import HidroelectricaAuth, HidroelectricaServerError
+from .const import CONF_PASSWORD, CONF_USERNAME, DOMAIN, REQUEST_TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,14 +100,15 @@ class HidroelectricaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Validate credentials by attempting a real login."""
         try:
             async with aiohttp.ClientSession(
-                cookie_jar=aiohttp.CookieJar()
+                cookie_jar=aiohttp.CookieJar(),
+                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
             ) as session:
                 auth = HidroelectricaAuth(session, username, password)
                 ok = await auth.async_login()
             if ok:
                 return True, ""
             return False, "invalid_auth"
-        except aiohttp.ClientError:
+        except (aiohttp.ClientError, TimeoutError, HidroelectricaServerError):
             return False, "cannot_connect"
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("Unexpected error validating credentials: %s", err)

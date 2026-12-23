@@ -14,18 +14,17 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfEnergy
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import slugify
+from homeassistant.util import dt as dt_util, slugify
 
 from . import HidroelectricaConfigEntry
 from .const import DOMAIN
-from .coordinator import HidroelectricaCoordinator
+from .coordinator import HidroelectricaCoordinator, parse_number
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,20 +37,10 @@ INVOICE_TYPE_PRODUCED = "Report energie produsă"
 # ------------------------------------------------------------------
 
 
-def _parse_ron(value: Any) -> float | None:
-    """Parse a Romanian-formatted RON value like '67,34' to float."""
-    if value is None:
-        return None
-    try:
-        return float(str(value).replace(",", "."))
-    except (ValueError, TypeError):
-        return None
-
-
 def _days_until(date_str: str | None) -> int | None:
     """Return days until a date formatted as DD/MM/YYYY."""
     parsed = _to_date(date_str)
-    return (parsed - date.today()).days if parsed is not None else None
+    return (parsed - dt_util.now().date()).days if parsed is not None else None
 
 
 def _to_date(date_str: str | None) -> date | None:
@@ -65,6 +54,14 @@ def _to_date(date_str: str | None) -> date | None:
         return date(int(parts[2]), int(parts[1]), int(parts[0]))
     except (ValueError, IndexError):
         return None
+
+
+def _days_elapsed(year: int) -> int:
+    """Return the days of *year* so far (the whole year once it has ended)."""
+    today = dt_util.now().date()
+    if year == today.year:
+        return today.timetuple().tm_yday
+    return 366 if calendar.isleap(year) else 365
 
 
 def _fmt_date(value: Any) -> str | None:
@@ -103,9 +100,6 @@ def _fmt_date(value: Any) -> str | None:
     return str(value)
 
 
-
-
-
 # ------------------------------------------------------------------
 # Sensor descriptions
 # ------------------------------------------------------------------
@@ -127,7 +121,7 @@ SENSOR_DESCRIPTIONS: tuple[HidroelectricaSensorEntityDescription, ...] = (
         native_unit_of_measurement=CURRENCY_RON,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
-        value_fn=lambda d: _parse_ron(d.get("billing", {}).get("ToTalBalance")),
+        value_fn=lambda d: parse_number(d.get("billing", {}).get("ToTalBalance")),
     ),
     # ── Meter ─────────────────────────────────────────────────────────
     HidroelectricaSensorEntityDescription(
@@ -202,45 +196,49 @@ async def async_setup_entry(
 ) -> None:
     """Set up Hidroelectrica sensors from a config entry."""
     coordinator = entry.runtime_data
-    current_year = date.today().year
-    entities: list = []
+    known_uans: set[str] = set()
+    known_years: set[tuple[str, int]] = set()
 
-    for contract in (coordinator.data or {}).get("contracts", []):
-        uan = contract["utility_account_number"]
-        device_name = contract["name"]  # already includes UAN e.g. "Casuta Noastra (8000863947)"
-        for description in SENSOR_DESCRIPTIONS:
-            entities.append(
-                HidroelectricaSensor(coordinator, description, uan, device_name)
-            )
-        entities.append(
-            HidroelectricaUnpaidInvoiceSensor(coordinator, uan, device_name)
-        )
-        entities += [
-            HidroelectricaConsumptionHistorySensor(
-                coordinator, current_year, uan, device_name
-            ),
-            HidroelectricaConsumptionHistorySensor(
-                coordinator, current_year - 1, uan, device_name
-            ),
-        ]
-        entities += [
-            HidroelectricaInvoiceHistorySensor(
-                coordinator, current_year, uan, device_name, produced=False
-            ),
-            HidroelectricaInvoiceHistorySensor(
-                coordinator, current_year - 1, uan, device_name, produced=False
-            ),
-        ]
-        entities += [
-            HidroelectricaInvoiceHistorySensor(
-                coordinator, current_year, uan, device_name, produced=True
-            ),
-            HidroelectricaInvoiceHistorySensor(
-                coordinator, current_year - 1, uan, device_name, produced=True
-            ),
-        ]
+    @callback
+    def async_add_new_entities() -> None:
+        """Add sensors for new contracts, and for a new year once it starts."""
+        current_year = dt_util.now().year
+        entities: list[SensorEntity] = []
 
-    async_add_entities(entities)
+        for contract in (coordinator.data or {}).get("contracts", []):
+            uan = contract["utility_account_number"]
+            # already includes UAN e.g. "Locuinta (8000123456)"
+            device_name = contract["name"]
+            if uan not in known_uans:
+                known_uans.add(uan)
+                entities += [
+                    HidroelectricaSensor(coordinator, description, uan, device_name)
+                    for description in SENSOR_DESCRIPTIONS
+                ]
+                entities.append(
+                    HidroelectricaUnpaidInvoiceSensor(coordinator, uan, device_name)
+                )
+            for year in (current_year, current_year - 1):
+                if (uan, year) in known_years:
+                    continue
+                known_years.add((uan, year))
+                entities.append(
+                    HidroelectricaConsumptionHistorySensor(
+                        coordinator, year, uan, device_name
+                    )
+                )
+                entities += [
+                    HidroelectricaInvoiceHistorySensor(
+                        coordinator, year, uan, device_name, produced=produced
+                    )
+                    for produced in (False, True)
+                ]
+
+        if entities:
+            async_add_entities(entities)
+
+    async_add_new_entities()
+    entry.async_on_unload(coordinator.async_add_listener(async_add_new_entities))
 
 
 # ------------------------------------------------------------------
@@ -269,7 +267,7 @@ class HidroelectricaSensor(
         uan_slug = slugify(uan)
         object_id = f"{DOMAIN}_{uan_slug}_{description.key}"
         self._attr_unique_id = object_id
-        self._attr_suggested_object_id = object_id
+        self.entity_id = f"sensor.{object_id}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uan)},
             name=device_name,
@@ -321,7 +319,7 @@ class HidroelectricaUnpaidInvoiceSensor(
         uan_slug = slugify(uan)
         object_id = f"{DOMAIN}_{uan_slug}_unpaid_invoice"
         self._attr_unique_id = object_id
-        self._attr_suggested_object_id = object_id
+        self.entity_id = f"sensor.{object_id}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uan)},
             name=device_name,
@@ -334,7 +332,7 @@ class HidroelectricaUnpaidInvoiceSensor(
     def native_value(self) -> float | None:
         if not self.coordinator.data:
             return None
-        return _parse_ron(
+        return parse_number(
             self.coordinator.data.get(self._uan, {})
             .get("unpaid_invoices", {})
             .get("amount")
@@ -387,7 +385,7 @@ class HidroelectricaConsumptionHistorySensor(
         uan_slug = slugify(uan)
         object_id = f"{DOMAIN}_{uan_slug}_consumption_history_{year}"
         self._attr_unique_id = object_id
-        self._attr_suggested_object_id = object_id
+        self.entity_id = f"sensor.{object_id}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uan)},
             name=device_name,
@@ -434,10 +432,9 @@ class HidroelectricaConsumptionHistorySensor(
             attrs[e["month_name"]] = round(e["kwh"], 1)
             total += e["kwh"]
         count = len(entries)
-        days_in_year = 366 if calendar.isleap(self._year) else 365
         attrs["total_kwh"] = round(total, 1)
         attrs["average_monthly_kwh"] = round(total / count, 1) if count else 0.0
-        attrs["average_daily_kwh"] = round(total / days_in_year, 2)
+        attrs["average_daily_kwh"] = round(total / _days_elapsed(self._year), 2)
         return attrs
 
 
@@ -475,7 +472,7 @@ class HidroelectricaInvoiceHistorySensor(
             f"{DOMAIN}_{uan_slug}_invoice_history_{suffix}_{year}"
         )
         self._attr_unique_id = object_id
-        self._attr_suggested_object_id = object_id
+        self.entity_id = f"sensor.{object_id}"
         self._attr_translation_key = (
             "invoice_history_produced" if produced else "invoice_history"
         )
@@ -520,15 +517,7 @@ class HidroelectricaInvoiceHistorySensor(
         invoices = self._get_year_invoices()
         if not invoices:
             return None
-        try:
-            total = sum(
-                float(str(inv.get("Amount", 0)).replace(",", "."))
-                for inv in invoices
-                if inv.get("Amount") is not None
-            )
-            return round(total, 2)
-        except (ValueError, TypeError):
-            return None
+        return round(sum(parse_number(inv.get("Amount")) or 0.0 for inv in invoices), 2)
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -547,21 +536,17 @@ class HidroelectricaInvoiceHistorySensor(
 
         for idx, inv in enumerate(invoices, 1):
             date_str = inv.get("Date", "unknown")
-            try:
-                amount = round(float(str(inv.get("Amount", 0)).replace(",", ".")), 2)
-            except (ValueError, TypeError):
-                amount = 0.0
+            amount = round(parse_number(inv.get("Amount")) or 0.0, 2)
             total_amount += amount
             attributes[f"Invoice {idx} {date_str}"] = amount
 
         invoice_count = len(invoices)
-        days_in_year = 366 if calendar.isleap(self._year) else 365
 
         attributes["total_invoices"] = invoice_count
         attributes["total_amount_paid"] = round(total_amount, 2)
         attributes["average_monthly_amount"] = (
             round(total_amount / invoice_count, 2) if invoice_count else 0.0
         )
-        attributes["average_daily_amount"] = round(total_amount / days_in_year, 2)
+        attributes["average_daily_amount"] = round(total_amount / _days_elapsed(self._year), 2)
 
         return attributes

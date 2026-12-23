@@ -21,7 +21,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HidroelectricaConfigEntr
     _LOGGER.debug("Setting up Hidroelectrica config entry: %s", entry.title)
 
     coordinator = HidroelectricaCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        # Setup is retried with a new coordinator — don't leak this session
+        await coordinator.async_close()
+        raise
     entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
