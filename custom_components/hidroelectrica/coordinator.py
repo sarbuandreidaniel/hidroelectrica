@@ -53,6 +53,15 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         # Staged meter values set by number entities, consumed by the submit button
         self.pending_meter_index: dict[str, dict[str, int]] = {}
 
+    @property
+    def submission_window(self) -> tuple[date | None, date | None]:
+        """Return the (open, close) dates as published by the portal."""
+        window = (self.data or {}).get("meter_reading_window") or {}
+        return (
+            _parse_portal_date(window.get("open_date")),
+            _parse_portal_date(window.get("close_date")),
+        )
+
     def is_submission_window_open(self) -> bool:
         """Return True when today falls inside the meter reading submission window.
 
@@ -63,9 +72,7 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         22/11, close 26/10).  An open date after the close date therefore means
         the current window is open until the close date.
         """
-        window = (self.data or {}).get("meter_reading_window") or {}
-        open_date = _parse_portal_date(window.get("open_date"))
-        close_date = _parse_portal_date(window.get("close_date"))
+        open_date, close_date = self.submission_window
         if open_date is None or close_date is None:
             return True  # window dates unavailable — don't restrict
         today = dt_util.now().date()

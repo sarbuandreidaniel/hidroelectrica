@@ -11,7 +11,7 @@ from .coordinator import HidroelectricaCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["sensor", "number", "button"]
+PLATFORMS = ["sensor", "number", "button", "calendar"]
 
 type HidroelectricaConfigEntry = ConfigEntry[HidroelectricaCoordinator]
 

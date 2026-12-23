@@ -31,6 +31,11 @@
     }
   },
   "entity": {
+    "calendar": {
+      "meter_reading_window": {
+        "name": "Meter Reading Submission"
+      }
+    },
     "number": {
       "meter_index_consumed_input": {
         "name": "Active Energy Consumed Index Input"
