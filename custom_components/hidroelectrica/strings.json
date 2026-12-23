@@ -26,10 +26,16 @@
     },
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]"
+      "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]",
+      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
     }
   },
   "entity": {
+    "calendar": {
+      "meter_reading_window": {
+        "name": "Meter Reading Submission"
+      }
+    },
     "number": {
       "meter_index_consumed_input": {
         "name": "Active Energy Consumed Index Input"

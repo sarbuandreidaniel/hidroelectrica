@@ -26,10 +26,16 @@
     },
     "abort": {
       "already_configured": "Hidroelectrica is already configured",
-      "already_in_progress": "Configuration is already in progress"
+      "already_in_progress": "Configuration is already in progress",
+      "reauth_successful": "Re-authentication was successful"
     }
   },
   "entity": {
+    "calendar": {
+      "meter_reading_window": {
+        "name": "Meter Reading Submission"
+      }
+    },
     "number": {
       "meter_index_consumed_input": {
         "name": "1.8.0"

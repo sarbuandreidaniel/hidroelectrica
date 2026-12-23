@@ -2,7 +2,7 @@
 
 DOMAIN = "hidroelectrica"
 DEFAULT_UPDATE_INTERVAL = 3600  # 1 hour
-MINIMUM_UPDATE_INTERVAL = 300   # 5 minutes
+REQUEST_TIMEOUT = 60  # seconds, per HTTP request
 
 # Config entry keys
 CONF_USERNAME = "username"

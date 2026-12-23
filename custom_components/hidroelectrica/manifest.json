@@ -1,6 +1,9 @@
 {
   "domain": "hidroelectrica",
   "name": "Hidroelectrica Romania",
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [
     "@sarbuandreidaniel"
   ],
@@ -10,5 +13,5 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "requirements": [],
-  "version": "1.2.3"
+  "version": "1.2.5"
 }

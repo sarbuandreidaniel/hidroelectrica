@@ -15,10 +15,11 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date
 from typing import Any
 
 import aiohttp
+
+from homeassistant.util import dt as dt_util
 
 from .auth import HidroelectricaAuth
 from .const import (
@@ -104,8 +105,10 @@ class HidroelectricaAPI:
         meter_entities: list[dict],
         installation: str,
         pod: str,
-    ) -> dict:
+    ) -> Any:
         """Submit meter readings for all registers to the iHidro portal.
+
+        Returns the decoded response, which is ``None`` for an accepted reading.
 
         ``meter_entities`` is the same structure as ``UsageSelfMeterReadEntity``
         used by the page JS, with ``newmeterread`` set to the user's value.
@@ -117,10 +120,7 @@ class HidroelectricaAPI:
             "installation_number": installation,
             "pod_value": pod,
         }
-        result = await self._post(
-            f"{SELF_METER_URL}/SubmitSelfMeterReading", payload
-        )
-        return result if isinstance(result, dict) else {"result": result}
+        return await self._post(f"{SELF_METER_URL}/SubmitSelfMeterReading", payload)
 
     async def get_estimated_meter_value(
         self,
@@ -132,7 +132,7 @@ class HidroelectricaAPI:
         Sends a ``newmeterread=0`` probe which causes the server to compute
         and return its own estimate without submitting an actual reading.
         """
-        today = date.today().strftime("%d/%m/%Y")
+        today = dt_util.now().strftime("%d/%m/%Y")
         payload = {
             "objMeterValueProxy": {
                 "UsageSelfMeterReadEntity": [
