@@ -25,6 +25,7 @@ class FakePortal:
         self.active: str | None = None
         self.submissions: list[tuple[str, dict]] = []
         self.submit_response: object = {"ok": True}
+        self.index_history: list[dict] = []
         self.fail: dict[str, Exception] = {}
 
     async def login(self, auth) -> bool:
@@ -50,6 +51,8 @@ class FakePortal:
             return {"Data": [{"installation": f"I{self.active}", "pod": f"P{self.active}"}]}
         if page == "SelfMeterReading.aspx" and method == "LoadW2UIGridData":
             return [{"Registers": "1.8.0", "PrevMRResult": "100", "POD": payload["podvalue"]}]
+        if page == "IndexHistory.aspx" and method == "LoadW2UIGridData":
+            return self.index_history
         if method == "GetMeterValue":
             return 110
         if method == "SubmitSelfMeterReading":
@@ -59,7 +62,7 @@ class FakePortal:
 
 
 @pytest.fixture(autouse=True)
-def _enable_custom_integrations(enable_custom_integrations):
+def _enable_custom_integrations(recorder_mock, enable_custom_integrations):
     return
 
 

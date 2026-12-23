@@ -1,6 +1,9 @@
 {
   "domain": "hidroelectrica",
   "name": "Hidroelectrica Romania",
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [
     "@sarbuandreidaniel"
   ],
