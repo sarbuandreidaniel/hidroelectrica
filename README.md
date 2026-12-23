@@ -115,6 +115,26 @@ Aceste entități sunt disponibile doar în perioada de transmitere a indexului.
 
 ---
 
+## Grafic cu istoricul indexului
+
+Integrarea importă citirile anterioare din portal în statisticile pe termen lung, deci graficul poate acoperi și perioada dinaintea instalării (atât cât păstrează portalul). Adaugă un card manual:
+
+```yaml
+type: statistics-graph
+title: Index contor
+entities:
+  - hidroelectrica:8000123456_index_consumed
+stat_types:
+  - state
+period: month
+days_to_show: 730
+chart_type: line
+```
+
+Înlocuiește `8000123456` cu codul contului contract. Pentru consumul dintre citiri folosește `stat_types: [change]` și `chart_type: bar`. Pentru energia produsă, statistica se termină în `_index_produced`.
+
+---
+
 ## Automatizări și șabloane
 
 Exemplu — alertă când apare o factură restantă:

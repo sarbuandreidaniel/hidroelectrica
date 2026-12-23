@@ -9,7 +9,7 @@ from datetime import date, timedelta
 import aiohttp
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -48,6 +48,8 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         self._portal_lock = asyncio.Lock()
         # POD info is stable — cache per contract (keyed by utility_account_number)
         self._pod_info_cache: dict[str, dict] = {}
+        # Index history already sent to long-term statistics
+        self._imported_index: dict[tuple[str, str], list[tuple[date, int]]] = {}
         # Staged meter values set by number entities, consumed by the submit button
         self.pending_meter_index: dict[str, dict[str, int]] = {}
 
@@ -128,7 +130,31 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
     async def _async_update_data(self) -> dict:
         """Fetch all data from the iHidro portal."""
         async with self._portal_lock:
-            return await self._update_data()
+            data = await self._update_data()
+        self._import_index_history(data)
+        return data
+
+    @callback
+    def _import_index_history(self, data: dict) -> None:
+        """Feed past meter readings to long-term statistics when they changed."""
+        if "recorder" not in self.hass.config.components:
+            return
+        # Imported here because the recorder is optional
+        from .statistics import async_import_index_history
+
+        for contract in data["contracts"]:
+            uan = contract["utility_account_number"]
+            readings = data.get(uan, {}).get("index_readings", [])
+            for register, kind in (("1.8.0", "consumed"), ("1.8.0_P", "produced")):
+                entries = _index_entries(readings, register)
+                if not entries or self._imported_index.get((uan, kind)) == entries:
+                    continue
+                try:
+                    async_import_index_history(self.hass, contract, kind, entries)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Could not import index history: %s", err)
+                else:
+                    self._imported_index[(uan, kind)] = entries
 
     async def _update_data(self) -> dict:
         try:
@@ -337,6 +363,7 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
             try:
                 index_readings = await self._api.get_index_history(installation, pod)
                 data["index_history"] = _parse_index_history(index_readings)
+                data["index_readings"] = index_readings
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("[%s] Could not fetch index history: %s", uan, err)
                 data["index_history"] = {}
@@ -369,6 +396,19 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
 # ------------------------------------------------------------------
 
 
+def _index_entries(readings: list[dict], register: str) -> list[tuple[date, int]]:
+    """Return the date-sorted (date, index) readings of one register."""
+    entries = []
+    for r in readings:
+        if r.get("Registers") != register:
+            continue
+        day = _parse_portal_date(r.get("Date"))
+        index = _safe_int(r.get("Index"))
+        if day is not None and index is not None:
+            entries.append((day, index))
+    return sorted(entries)
+
+
 def _parse_index_history(readings: list[dict]) -> dict:
     """Build a dict of {(year, month): kwh} from raw index readings.
 
@@ -377,29 +417,9 @@ def _parse_index_history(readings: list[dict]) -> dict:
     calendar month (sorted by date), using only ``Registers == '1.8.0'``
     (consumed energy).
     """
-    from datetime import datetime as _dt
-
-    # Keep only consumed-energy readings with a parseable date
-    entries: list[tuple[_dt, int]] = []
-    for r in readings:
-        if r.get("Registers") != "1.8.0":
-            continue
-        date_str = r.get("Date", "")
-        index_val = r.get("Index")
-        if not date_str or index_val is None:
-            continue
-        try:
-            parts = date_str.strip().split("/")
-            if len(parts) == 3:
-                d = _dt(int(parts[2]), int(parts[1]), int(parts[0]))
-                entries.append((d, int(index_val)))
-        except (ValueError, TypeError):
-            continue
-
+    entries = _index_entries(readings, "1.8.0")
     if not entries:
         return {}
-
-    entries.sort(key=lambda x: x[0])
 
     # Group by (year, month), keep min/max index
     from collections import defaultdict
