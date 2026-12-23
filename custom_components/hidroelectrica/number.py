@@ -3,7 +3,6 @@
 import logging
 
 from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
@@ -99,7 +98,7 @@ class HidroelectricaEnergyIndexNumber(CoordinatorEntity, NumberEntity):
         uan_slug = slugify(self._uan) or "meter"
         object_id = f"{DOMAIN}_{uan_slug}_meter_index_{suffix}_input"
         self._attr_unique_id = object_id
-        self._attr_suggested_object_id = object_id
+        self.entity_id = f"number.{object_id}"
 
     @property
     def _current_reading(self) -> dict:
@@ -113,7 +112,7 @@ class HidroelectricaEnergyIndexNumber(CoordinatorEntity, NumberEntity):
     def device_info(self) -> DeviceInfo:
         return DeviceInfo(
             identifiers={(DOMAIN, self._uan)},
-            name=f"{self._contract['name']}",  # already includes UAN e.g. "Casuta Noastra (8000863947)"
+            name=f"{self._contract['name']}",  # already includes UAN e.g. "Locuinta (8000123456)"
             manufacturer="Hidroelectrica S.A.",
             model="iHidro Portal",
             entry_type=DeviceEntryType.SERVICE,

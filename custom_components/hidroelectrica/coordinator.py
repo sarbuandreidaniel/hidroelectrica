@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, timedelta
 
@@ -9,13 +10,19 @@ import aiohttp
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import HidroelectricaAPI
 from .auth import HidroelectricaAuth, HidroelectricaServerError
-from .const import CONF_PASSWORD, CONF_USERNAME, DEFAULT_UPDATE_INTERVAL, DOMAIN
+from .const import (
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    DEFAULT_UPDATE_INTERVAL,
+    DOMAIN,
+    REQUEST_TIMEOUT,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,19 +43,13 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         self._session: aiohttp.ClientSession | None = None
         self._auth: HidroelectricaAuth | None = None
         self._api: HidroelectricaAPI | None = None
+        # The active contract is server-side session state, so polling and meter
+        # submission must never interleave their requests.
+        self._portal_lock = asyncio.Lock()
         # POD info is stable — cache per contract (keyed by utility_account_number)
-        self._pod_info_cache: dict[str, dict | None] = {}
+        self._pod_info_cache: dict[str, dict] = {}
         # Staged meter values set by number entities, consumed by the submit button
         self.pending_meter_index: dict[str, dict[str, int]] = {}
-
-    @property
-    def api(self) -> "HidroelectricaAPI | None":
-        """Expose the underlying API client (used by button entities)."""
-        return self._api
-
-    def get_pod_info(self, uan: str) -> dict | None:
-        """Return cached POD info for the given utility account number."""
-        return self._pod_info_cache.get(uan)
 
     def is_submission_window_open(self) -> bool:
         """Return True when today falls inside the meter reading submission window.
@@ -71,11 +72,65 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         return open_date <= today <= close_date
 
     # ------------------------------------------------------------------
+    # Meter submission
+    # ------------------------------------------------------------------
+
+    async def async_submit_meter_reading(
+        self, uan: str, address_id: str, meter_entities: list[dict]
+    ) -> None:
+        """Submit readings for a contract; raise HomeAssistantError on failure."""
+        async with self._portal_lock:
+            try:
+                await self._submit_meter_reading(uan, address_id, meter_entities)
+            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+                raise HomeAssistantError(
+                    f"Meter reading submission failed: {err or type(err).__name__}"
+                ) from err
+
+    async def _submit_meter_reading(
+        self, uan: str, address_id: str, meter_entities: list[dict]
+    ) -> None:
+        await self._ensure_authenticated()
+        # The portal session usually expires between polls, and an expired
+        # session answers a submission with HTTP 200 and no data.  Check it
+        # beforehand rather than risk submitting twice.
+        if not await self._activate_contract(address_id):
+            _LOGGER.debug("Session expired before submission — re-authenticating")
+            await self.async_close()
+            await self._ensure_authenticated()
+            await self._api.switch_contract(address_id)
+
+        pod_info = self._pod_info_cache.get(uan) or await self._api.get_pod_info()
+        if not pod_info:
+            raise HomeAssistantError("Cannot submit: POD info not available")
+        self._pod_info_cache[uan] = pod_info
+
+        result = await self._api.submit_meter_reading(
+            meter_entities, pod_info.get("installation", ""), pod_info.get("pod", "")
+        )
+        _LOGGER.debug("[%s] Meter reading submission result: %s", uan, result)
+        if (error := _submission_error(result)) is not None:
+            raise HomeAssistantError(f"Meter reading submission failed: {error}")
+
+    async def _activate_contract(self, address_id: str) -> bool:
+        """Switch to a contract; return False when the session has expired."""
+        try:
+            await self._api.switch_contract(address_id)
+            return bool(await self._api.get_billing())
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            _LOGGER.debug("Session check failed: %s", err)
+            return False
+
+    # ------------------------------------------------------------------
     # DataUpdateCoordinator interface
     # ------------------------------------------------------------------
 
     async def _async_update_data(self) -> dict:
         """Fetch all data from the iHidro portal."""
+        async with self._portal_lock:
+            return await self._update_data()
+
+    async def _update_data(self) -> dict:
         try:
             await self._ensure_authenticated()
             data = await self._fetch_all()
@@ -94,17 +149,12 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
                 data = await self._fetch_all()
 
             return data
-        except ConfigEntryAuthFailed:
+        except (ConfigEntryAuthFailed, UpdateFailed):
             raise
-        except aiohttp.ClientResponseError as err:
-            if err.status in (401, 403):
-                # Invalidate token so the next poll triggers a full re-login
-                if self._auth:
-                    self._auth.csrf_token = ""
-                raise ConfigEntryAuthFailed(f"Session expired (HTTP {err.status})") from err
-            raise UpdateFailed(f"HTTP error {err.status}") from err
-        except aiohttp.ClientError as err:
-            raise UpdateFailed(f"Connection error: {err}") from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise UpdateFailed(
+                f"Connection error: {err or type(err).__name__}"
+            ) from err
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Unexpected Hidroelectrica update error: %s", err)
             raise UpdateFailed(f"Unexpected error: {err}") from err
@@ -142,7 +192,10 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
     async def _ensure_authenticated(self) -> None:
         """Create the session and log in if needed."""
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
+            self._session = aiohttp.ClientSession(
+                cookie_jar=aiohttp.CookieJar(),
+                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+            )
             self._auth = HidroelectricaAuth(
                 self._session, self._username, self._password
             )
@@ -156,8 +209,10 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
                 raise UpdateFailed(
                     f"Transient iHidro server error — will retry: {err}"
                 ) from err
-            except aiohttp.ClientError as err:
-                raise UpdateFailed(f"Connection error during login: {err}") from err
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise UpdateFailed(
+                    f"Connection error during login: {err or type(err).__name__}"
+                ) from err
             if not ok:
                 raise ConfigEntryAuthFailed(
                     "Could not log in to iHidro — check username and password"
@@ -170,8 +225,9 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
 
         contracts = self._auth.contracts
         if not contracts:
-            _LOGGER.warning("Hidroelectrica: no contracts found after login")
-            return {"contracts": []}
+            # Contracts are only read at login, so force one on the next poll
+            self._auth.csrf_token = ""
+            raise UpdateFailed("No contracts found on the iHidro dashboard")
 
         result: dict = {"contracts": contracts}
 
@@ -209,10 +265,16 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict]):
         assert self._api is not None
 
         # POD / installation info — stable, cache per contract
-        if uan not in self._pod_info_cache:
-            self._pod_info_cache[uan] = await self._api.get_pod_info()
+        # (only when found, so an empty or failed answer is retried next poll)
+        pod_info = self._pod_info_cache.get(uan)
+        if not pod_info:
+            try:
+                pod_info = await self._api.get_pod_info()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("[%s] Could not fetch POD info: %s", uan, err)
+            if pod_info:
+                self._pod_info_cache[uan] = pod_info
 
-        pod_info = self._pod_info_cache[uan]
         data: dict = {"uan": uan}
 
         # Billing
@@ -384,8 +446,8 @@ def _parse_usage(raw: dict) -> dict:
     series = raw.get("objUsageGenerationResultSetTwo", [])
     if series:
         last = series[-1]
-        result["last_month_cost"] = _safe_float(last.get("UsageValue"))
-        result["last_month_kwh"] = _safe_float(last.get("value"))
+        result["last_month_cost"] = parse_number(last.get("UsageValue"))
+        result["last_month_kwh"] = parse_number(last.get("value"))
         result["last_month_label"] = (
             f"{last.get('Month', '')}/{last.get('Year', '')}"
         )
@@ -393,8 +455,8 @@ def _parse_usage(raw: dict) -> dict:
     tentative = raw.get("getTentativeData", [])
     if tentative:
         t = tentative[0]
-        result["monthly_avg_cost"] = _safe_float(t.get("Average"))
-        result["monthly_max_cost"] = _safe_float(t.get("Highest"))
+        result["monthly_avg_cost"] = parse_number(t.get("Average"))
+        result["monthly_max_cost"] = parse_number(t.get("Highest"))
 
     return result
 
@@ -419,8 +481,34 @@ def _safe_int(value: object) -> int | None:
         return None
 
 
-def _safe_float(value: object) -> float | None:
+def parse_number(value: object) -> float | None:
+    """Parse a portal number such as ``67,34``, ``1.234,56`` or ``67.34``.
+
+    When both separators are present the last one is the decimal separator.
+    """
+    text = str(value).strip()
+    if text.rfind(",") > text.rfind("."):
+        text = text.replace(".", "").replace(",", ".")
+    else:
+        text = text.replace(",", "")
     try:
-        return float(str(value).replace(",", "."))
-    except (TypeError, ValueError):
+        return float(text)
+    except ValueError:
         return None
+
+
+def _submission_error(result: object) -> str | None:
+    """Return why a submission response is a failure, or None if it is not.
+
+    Recognises an empty answer (expired session) and the portal's error
+    envelopes, which are the ones seen in the login flow.
+    """
+    if result is None:
+        return "the portal returned an empty response"
+    if isinstance(result, dict):
+        for key, field in (("dtException", "MessageInformation"), ("dtResponse", "Message")):
+            rows = result.get(key)
+            row = rows[0] if isinstance(rows, list) and rows else {}
+            if key == "dtException" and key in result or str(row.get("Status")) == "0":
+                return row.get(field) or "the portal rejected the reading"
+    return None

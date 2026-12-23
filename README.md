@@ -2,7 +2,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz)
 [![GitHub Release](https://img.shields.io/github/v/release/sarbuandreidaniel/hidroelectrica?style=flat-square&label=Versiune)](https://github.com/sarbuandreidaniel/hidroelectrica/releases)
-[![HA Min Version](https://img.shields.io/badge/Home%20Assistant-%3E%3D2024.1.0-blue?style=flat-square)](https://www.home-assistant.io)
+[![HA Min Version](https://img.shields.io/badge/Home%20Assistant-%3E%3D2024.11.0-blue?style=flat-square)](https://www.home-assistant.io)
 [![License: MIT](https://img.shields.io/badge/Licen%C8%9B%C4%83-MIT-green.svg?style=flat-square)](LICENSE)
 [![Susține](https://img.shields.io/badge/Sus%C8%9Bine-Buy%20Me%20a%20Coffee-yellow?style=flat-square&logo=buy-me-a-coffee)](https://www.buymeacoffee.com/sarbuandreidaniel)
 [![Revolut](https://img.shields.io/badge/Sus%C8%9Bine--m%C4%83%20prin-Revolut-blue?style=flat-square&logo=revolut)](https://revolut.me/andreisarbu/pocket/BPJpX9dppQ)
@@ -69,20 +69,31 @@ Integrarea se va autentifica, va prelua datele contorului tău și va crea autom
 
 | Senzor | Descriere | Unitate |
 |--------|-----------|---------|
-| `sensor.hidroelectrica_<pod>_balance` | Soldul curent al contului | RON |
-| `sensor.hidroelectrica_<pod>_unpaid_invoice` | Suma facturii neachitate | RON |
-| `sensor.hidroelectrica_<pod>_meter_consumed` | Index energie activă consumată | kWh |
-| `sensor.hidroelectrica_<pod>_meter_produced` | Index energie activă produsă (fotovoltaic) | kWh |
-| `sensor.hidroelectrica_<pod>_meter_estimated` | Index estimat curent | kWh |
-| `sensor.hidroelectrica_<pod>_last_reading_date` | Data ultimei citiri a contorului | — |
-| `sensor.hidroelectrica_<pod>_meter_serial` | Seria contorului | — |
-| `sensor.hidroelectrica_<pod>_pod` | Codul POD al locului de consum | — |
-| `sensor.hidroelectrica_<pod>_last_month_kwh` | Consum luna anterioară | kWh |
-| `sensor.hidroelectrica_<pod>_consumption_history_AAAA` | Consum total energie în anul AAAA | kWh |
-| `sensor.hidroelectrica_<pod>_invoice_history_consumed_AAAA` | Total facturat energie consumată în AAAA | RON |
-| `sensor.hidroelectrica_<pod>_invoice_history_produced_AAAA` | Total facturat energie produsă în AAAA | RON |
+| `sensor.hidroelectrica_<uan>_balance` | Soldul curent al contului | RON |
+| `sensor.hidroelectrica_<uan>_unpaid_invoice` | Suma facturii neachitate | RON |
+| `sensor.hidroelectrica_<uan>_meter_consumed` | Index energie activă consumată | kWh |
+| `sensor.hidroelectrica_<uan>_meter_produced` | Index energie activă produsă (fotovoltaic) | kWh |
+| `sensor.hidroelectrica_<uan>_last_reading_date` | Data ultimei citiri a contorului | — |
+| `sensor.hidroelectrica_<uan>_meter_serial` | Seria contorului | — |
+| `sensor.hidroelectrica_<uan>_pod` | Codul POD al locului de consum | — |
+| `sensor.hidroelectrica_<uan>_last_month_kwh` | Consum luna anterioară | kWh |
+| `sensor.hidroelectrica_<uan>_consumption_history_AAAA` | Consum total energie în anul AAAA | kWh |
+| `sensor.hidroelectrica_<uan>_invoice_history_consumed_AAAA` | Total facturat energie consumată în AAAA | RON |
+| `sensor.hidroelectrica_<uan>_invoice_history_produced_AAAA` | Total facturat energie produsă în AAAA | RON |
 
-> `<pod>` este derivat automat din codul POD sau seria contorului. Senzorii de istoric sunt generați automat pentru **anul curent** și **anul precedent**.
+> `<uan>` este codul contului contract (Utility Account Number). Senzorii de istoric sunt generați automat pentru **anul curent** și **anul precedent**.
+
+### Transmitere index
+
+| Entitate | Descriere |
+|----------|-----------|
+| `number.hidroelectrica_<uan>_meter_index_consumed_input` | Index consumat de transmis; implicit afișează indexul estimat de portal |
+| `number.hidroelectrica_<uan>_meter_index_produced_input` | Index produs de transmis |
+| `button.hidroelectrica_<uan>_submit_meter_reading` | Trimite indexul către portal |
+
+Aceste entități sunt disponibile doar în perioada de transmitere a indexului. Dacă nu introduci o valoare, butonul trimite indexul **estimat** de portal.
+
+> La instalările existente, Home Assistant păstrează ID-urile de entități deja create, care pot diferi de cele de mai sus.
 
 ### Atribute senzori
 
@@ -135,24 +146,7 @@ automation:
     action:
       - service: button.press
         target:
-          entity_id: button.hidroelectrica_8000123456_submit_meter
-```
-
-Exemplu — trimitere automată a indexului în prima zi a lunii:
-
-```yaml
-automation:
-  - alias: "Trimite index Hidroelectrica"
-    trigger:
-      - platform: time
-        at: "08:00:00"
-    condition:
-      - condition: template
-        value_template: "{{ now().day == 1 }}"
-    action:
-      - service: button.press
-        target:
-          entity_id: button.hidroelectrica_8000123456_submit_meter
+          entity_id: button.hidroelectrica_8000123456_submit_meter_reading
 ```
 
 ---
@@ -163,7 +157,7 @@ automation:
 |----------|---------|
 | Date de autentificare invalide | Folosește username-ul (nu email-ul) și parola contului iHidro |
 | Fără date / senzori indisponibili | Verifică jurnalele HA și conexiunea la internet |
-| Date vechi | Intervalul implicit de actualizare este 5 minute; repornește integrarea pentru o actualizare forțată |
+| Date vechi | Intervalul de actualizare este 1 oră; repornește integrarea pentru o actualizare forțată |
 | Index energie produsă mereu 0 | Normal dacă nu ai instalație fotovoltaică înregistrată |
 
 ### Script de depanare
@@ -186,7 +180,7 @@ HIDRO_USERNAME=userul_tau HIDRO_PASSWORD=parola_ta python3 scripts/test.py
 
 ## Confidențialitate și securitate
 
-- Datele de autentificare sunt stocate securizat prin sistemul de intrări de configurare al Home Assistant — niciodată în text simplu
+- Datele de autentificare sunt stocate local, prin sistemul de intrări de configurare al Home Assistant. Home Assistant nu le criptează pe disc, deci protejează accesul la directorul de configurare și la backup-uri
 - Se fac doar apelurile API strict necesare către portalul iHidro
 - Nicio dată nu este trimisă către servicii terțe
 - Conform GDPR — toate datele rămân local în instanța ta Home Assistant
@@ -207,12 +201,21 @@ ha-hidroelectrica/
 │   ├── const.py              # Constante
 │   ├── coordinator.py        # DataUpdateCoordinator
 │   ├── sensor.py             # Entități senzori
+│   ├── number.py             # Introducere index
+│   ├── button.py             # Transmitere index
 │   ├── manifest.json         # Metadate integrare
 │   └── translations/
 │       ├── en.json           # Traduceri engleze
 │       └── ro.json           # Traduceri române
 └── scripts/
     └── test.py               # Script de depanare (testare în afara HA)
+```
+
+### Teste
+
+```bash
+pip install -r requirements_test.txt
+pytest
 ```
 
 ### Contribuții

@@ -9,6 +9,7 @@ Usage:
 """
 
 import asyncio
+import getpass
 import json
 import logging
 import os
@@ -338,34 +339,31 @@ async def run_tests(session: aiohttp.ClientSession, username: str, password: str
     # ----------------------------------------------------------------
     # 5. Index history — find correct payload for LoadW2UIGridData
     # ----------------------------------------------------------------
-    print("\n─" * 50)
+    print("\n" + "─" * 50)
     print("📡 IndexHistory — scraping page JS for endpoint clues")
     try:
         async with session.get(f"{INDEX_HISTORY_URL}") as resp:
             page_html = await resp.text()
         # Find all WebMethod-style JS calls (PageMethods.xxx or $.ajax url patterns)
-        import re as _re
-        calls = _re_findall = _re.findall(
+        calls = re.findall(
             r'IndexHistory\.aspx/(\w+)|PageMethods\.(\w+)|\.ajax\([^)]*url[^)]*IndexHistory[^)]*\)',
             page_html,
         )
         method_names = [m for pair in calls for m in pair if m]
         print(f"   Found JS method references: {sorted(set(method_names))}")
         # Also look for payload field names
-        fields = _re.findall(r'"(installation|pod|podvalue|Installation|POD|Pod|contractAccountID|accountID)"', page_html)
+        fields = re.findall(r'"(installation|pod|podvalue|Installation|POD|Pod|contractAccountID|accountID)"', page_html)
         print(f"   Found payload field names: {sorted(set(fields))}")
     except Exception as e:
         print(f"❌ {e}")
 
     print("\n📡 IndexHistory / LoadW2UIGridData — probing payload variants")
-    pod_info = {"installation": installation or "", "pod": pod or ""}
     payloads_to_try = [
         {"installation": installation or "", "podvalue": pod or ""},
         {"installation": installation or "", "pod": pod or ""},
         {"Installation": installation or "", "POD": pod or ""},
         {"installation": installation or "", "podvalue": pod or "", "fromDate": "", "toDate": ""},
         {"installation": installation or "", "pod": pod or "", "fromDate": "", "toDate": ""},
-        {"contractAccountID": "8000863947", "installation": installation or "", "pod": pod or ""},
     ]
     for payload in payloads_to_try:
         try:
@@ -391,14 +389,13 @@ async def main() -> None:
     env_user = os.getenv("HIDRO_USERNAME", "").strip()
     env_pass = os.getenv("HIDRO_PASSWORD", "")
     username = env_user or input("Username: ").strip()
-    password = env_pass or input("Password: ")
+    password = env_pass or getpass.getpass("Password: ")
 
     if not username or not password:
         print("❌ Username and password are required")
         sys.exit(1)
 
-    connector = aiohttp.TCPConnector(ssl=False)
-    async with aiohttp.ClientSession(connector=connector) as session:
+    async with aiohttp.ClientSession() as session:
         await run_tests(session, username, password)
 
 

@@ -18,6 +18,7 @@ The portal login is handled entirely by JavaScript AJAX calls, not a form POST.
 import json
 import logging
 import re
+from html import unescape
 
 import aiohttp
 
@@ -159,7 +160,8 @@ class HidroelectricaAuth:
                 _LOGGER.error(
                     "Logged in but could not find CSRF token in Dashboard HTML"
                 )
-                return False
+                # Credentials were accepted, so this is a portal problem
+                raise HidroelectricaServerError("CSRF token missing from dashboard")
 
             self.csrf_token = csrf
             self.contracts = _extract_contracts(dashboard_html)
@@ -226,7 +228,7 @@ def _extract_contracts(html: str) -> list[dict]:
     ):
         uan = li_m.group(1).strip()
         address_id = li_m.group(2).strip()
-        name = li_m.group(3).strip()
+        name = unescape(li_m.group(3)).strip()
         if uan and address_id:
             contracts.append({"address_id": address_id, "utility_account_number": uan, "name": name})
 
@@ -258,7 +260,7 @@ def _extract_contracts(html: str) -> list[dict]:
         re.IGNORECASE,
     ):
         option_attrs = option_m.group(1)
-        option_text = option_m.group(2).strip()
+        option_text = unescape(option_m.group(2)).strip()
 
         val_m = re.search(r'\bvalue="([^"]+)"', option_attrs, re.IGNORECASE)
         if not val_m:
