@@ -135,6 +135,36 @@ chart_type: line
 
 ---
 
+## Calendar pentru transmiterea indexului
+
+`calendar.hidroelectrica_meter_reading_window` afișează perioada în care poți transmite indexul, așa cum o publică portalul. Starea este `on` cât timp perioada este deschisă.
+
+```yaml
+type: calendar
+initial_view: listWeek
+entities:
+  - calendar.hidroelectrica_meter_reading_window
+```
+
+Notificare în prima zi a perioadei:
+
+```yaml
+automation:
+  - alias: "Amintire transmitere index Hidroelectrica"
+    trigger:
+      - platform: calendar
+        event: start
+        entity_id: calendar.hidroelectrica_meter_reading_window
+        offset: "09:00:00"
+    action:
+      - service: notify.mobile_app
+        data:
+          title: "Hidroelectrica"
+          message: "Poți transmite indexul. {{ trigger.calendar_event.description or '' }}"
+```
+
+---
+
 ## Automatizări și șabloane
 
 Exemplu — alertă când apare o factură restantă:
@@ -222,6 +252,7 @@ ha-hidroelectrica/
 │   ├── coordinator.py        # DataUpdateCoordinator
 │   ├── sensor.py             # Entități senzori
 │   ├── number.py             # Introducere index
+│   ├── calendar.py           # Perioada de transmitere
 │   ├── button.py             # Transmitere index
 │   ├── manifest.json         # Metadate integrare
 │   └── translations/

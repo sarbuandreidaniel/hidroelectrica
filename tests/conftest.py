@@ -26,6 +26,7 @@ class FakePortal:
         self.submissions: list[tuple[str, dict]] = []
         self.submit_response: object = {"ok": True}
         self.index_history: list[dict] = []
+        self.window = {"open_date": None, "close_date": None}
         self.fail: dict[str, Exception] = {}
 
     async def login(self, auth) -> bool:
@@ -71,7 +72,7 @@ def portal(monkeypatch) -> FakePortal:
     fake = FakePortal()
 
     async def window(_api):
-        return {"open_date": None, "close_date": None}
+        return fake.window
 
     monkeypatch.setattr(HidroelectricaAuth, "async_login", lambda auth: fake.login(auth))
     monkeypatch.setattr(HidroelectricaAPI, "_post", lambda _api, u, p: fake.post(u, p))
